@@ -95,6 +95,11 @@ kbd { font: 10.5px var(--mono); background: var(--panel2); border: 1px solid var
   font: 11.5px var(--mono); color: var(--dim); }
 .sfile:hover { color: var(--text); }
 .sfile.active { color: var(--text); background: var(--panel2); box-shadow: inset 2px 0 0 var(--accent); }
+.sfile.land { animation: fileland .45s ease-out; }
+@keyframes fileland {
+  0% { background: color-mix(in srgb, var(--accent) 22%, var(--panel2)); }
+  100% { background: var(--panel2); }
+}
 .sfile .ficon { min-width: 24px; height: 14px; font-size: 8px; padding: 0 3px; }
 .sfile .ficon.has-img { min-width: 16px; padding: 0; }
 .sfile .fimg { width: 14px; height: 14px; }
@@ -225,3 +230,30 @@ kbd { font: 10.5px var(--mono); background: var(--panel2); border: 1px solid var
 #help td:first-child { text-align: right; }
 .flash-line { animation: flashbg 1.2s ease-out; }
 @keyframes flashbg { 0% { background: rgba(88,166,255,.25); } 100% { background: transparent; } }
+
+/* Make the keyboard-first UI equally legible when the viewport gets narrow. */
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row:hover { background: color-mix(in srgb, var(--panel2) 72%, transparent); }
+.row.sel:hover { background: var(--panel2); }
+
+@media (max-width: 760px) {
+  body { font-size: 12.5px; }
+  .topbar { gap: .45rem; padding: .5rem .7rem; }
+  .topbar > .hint:not(:has(kbd)), .topbar > .spacer { display: none; }
+  .topbar input { width: min(42vw, 220px); margin-left: auto; }
+  .row { gap: .4rem; padding: .55rem .6rem; }
+  .row .chip { max-width: 110px; }
+  .row .meta, .row .votes { display: none; }
+  .row .tag { font-size: 9px; }
+  .inbox { padding: .7rem .6rem 3rem; }
+  .prbody { display: block; }
+  .sidebar { position: static; height: auto; max-height: 32vh; border-right: 0;
+    border-bottom: 1px solid var(--border); }
+  .main { padding: .7rem .6rem 4rem; }
+  .fhead { top: 45px; }
+  .ovwrap { display: block; padding: 1rem .8rem 4rem; }
+  .ovside { margin-top: 1.5rem; }
+  .ovtitle { font-size: 19px; }
+  .prhead { padding: .6rem .7rem; }
+  .prhead .t2 { gap: .5rem; }
+}

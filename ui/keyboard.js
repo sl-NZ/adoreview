@@ -80,6 +80,25 @@
       lineNumbersForSide(file, "deletions").length ? "deletions" : null;
   }
 
+  function nextUnreviewedIndex(files, from, isReviewed) {
+    for (let index = from + 1; index < (files?.length ?? 0); index++) {
+      if (!isReviewed(files[index])) return index;
+    }
+    return -1;
+  }
+
+  function clampFileIndex(index, length) {
+    if (!length) return 0;
+    return Math.max(0, Math.min(index, length - 1));
+  }
+
+  // Any time the active file changes (keyboard jump, scroll-spy, thread jump),
+  // a leftover line selection from the previous file becomes misleading.
+  function shouldClearLineSelection(selection, activePath) {
+    if (!selection) return false;
+    return selection.path !== activePath;
+  }
+
   function advanceLineSelection(file, selection, direction) {
     const side = selection?.side ?? preferredSelectionSide(file);
     if (!side) return null;
@@ -105,6 +124,9 @@
     isSubmitShortcut,
     isTypingEvent,
     lineNumbersForSide,
+    nextUnreviewedIndex,
+    clampFileIndex,
+    shouldClearLineSelection,
     normalizeShortcut,
     platformKeys,
     preferredSelectionSide,
