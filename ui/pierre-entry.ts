@@ -4,6 +4,7 @@
 // failed to load, so a broken bundle degrades instead of breaking review.
 import { CodeView, FileDiff, processPatch, processFile, preloadHighlighter } from "@pierre/diffs";
 import { getOrCreateWorkerPoolSingleton } from "@pierre/diffs/worker";
+import { DiffsContainerLoaded } from "../node_modules/@pierre/diffs/dist/components/web-components.js";
 
 const LANGS = [
   "csharp", "razor", "typescript", "tsx", "javascript", "jsx", "vue", "json", "jsonc",
@@ -13,6 +14,7 @@ const LANGS = [
 ];
 
 (window as any).Pierre = {
+  containerRegistered: DiffsContainerLoaded, // keeps the import above alive
   CodeView,
   FileDiff,
   processPatch,
