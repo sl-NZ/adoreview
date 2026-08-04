@@ -201,6 +201,17 @@ const state = {
   pulseTimer: null, pulseStamp: null,
 };
 
+// URL state is part of the app, not just a bookmark. User navigation creates
+// history entries; back/forward replays a route without creating another one.
+let replayingRoute = false;
+let booted = false;
+function writeRoute(route) {
+  const next = route ? `#${route}` : `${location.pathname}${location.search}`;
+  if (location.href.endsWith(next)) return;
+  const method = replayingRoute ? "replaceState" : "pushState";
+  history[method]({}, "", next);
+}
+
 const POLL_MS = 30_000;
 
 function stopPulse() {
@@ -360,7 +371,7 @@ function renderInbox() {
   stopPulse();
   state.view = "inbox";
   document.title = "review";
-  location.hash = "";
+  writeRoute("");
   $app.replaceChildren();
 
   const bar = el("div", "topbar");
@@ -547,7 +558,7 @@ function renderOverview(entry) {
   state.pr = entry;
   state.files = entry.diff.files;
   document.title = `!${pr.id} ${pr.title}`;
-  location.hash = `pr/${pr.id}`;
+  writeRoute(`pr/${pr.id}`);
   $app.replaceChildren();
   $app.append(prTopbar(entry, "overview"));
 
@@ -713,7 +724,7 @@ function renderDiff(entry) {
     ? new Set(session.collapsed.filter((path) => paths.has(path)))
     : new Set(state.files.filter((f) => isReviewed(f) || isGenerated(f)).map((f) => f.path));
   document.title = `!${pr.id} ${pr.title}`;
-  location.hash = `pr/${pr.id}/diff`;
+  writeRoute(`pr/${pr.id}/diff`);
   $app.replaceChildren();
 
   // ── header
@@ -853,7 +864,7 @@ function renderDiff(entry) {
     const stats = el("span", "stats"); stats.innerHTML = `<span class="a">+${f.adds}</span><span class="d">−${f.dels}</span>`;
     const cb = el("span", "revcb" + (isReviewed(f) ? " on" : ""), "✓");
     cb.title = "mark reviewed (v)";
-    cb.onclick = (e) => { e.stopPropagation(); state.fileIdx = i; toggleReviewed(i); };
+    cb.onclick = (e) => { e.stopPropagation(); setActiveFile(i); toggleReviewed(i); };
     fh.append(stats, cb);
     fh.onclick = () => toggleCollapse(card);
     card.append(fh);
@@ -1181,7 +1192,7 @@ function pheadEl(f) {
   wrap.append(stats);
   const cb = el("span", "revcb" + (isReviewed(f) ? " on" : ""), "✓");
   cb.title = "mark reviewed (v)";
-  cb.onclick = (e) => { e.stopPropagation(); state.fileIdx = fileIdxByPath(f.path); toggleReviewed(state.fileIdx); };
+  cb.onclick = (e) => { e.stopPropagation(); setActiveFile(fileIdxByPath(f.path)); toggleReviewed(state.fileIdx); };
   wrap.append(cb);
   wrap.onclick = (e) => { e.stopPropagation(); cvToggleCollapse(f); };
   return wrap;
@@ -1191,8 +1202,11 @@ function pheadEl(f) {
 
 function cvMoveSel(dir) {
   if (!state.codeView) return;
-  const current = state.cvSel;
-  const f = current ? fileByPath(current.path) : state.files[state.fileIdx];
+  const f = state.files[state.fileIdx];
+  const current = state.cvSel?.path === f?.path ? state.cvSel : null;
+  // A file change invalidates the old line cursor. Never let arrow keys act on
+  // a previous file just because its selection object is still around.
+  if (Keyboard.shouldClearLineSelection(state.cvSel, f?.path)) cvClearSel();
   if (!f) {
     if (current) cvClearSel();
     return;
@@ -1302,7 +1316,7 @@ function cvOnScroll() {
       const top = view.getTopForItem(f.path);
       if (top !== undefined && top <= st) active = i;
     });
-    if (active !== state.fileIdx) { state.fileIdx = active; markActiveFile(active); }
+    if (active !== state.fileIdx) setActiveFile(active);
   });
 }
 
@@ -1571,9 +1585,7 @@ function paintProgress() {
 }
 
 function nextUnreviewed(from) {
-  for (let k = from + 1; k < state.files.length; k++)
-    if (!isReviewed(state.files[k])) return k;
-  return -1;
+  return Keyboard.nextUnreviewedIndex(state.files, from, isReviewed);
 }
 
 function toggleReviewed(i, advance = false) {
@@ -1599,7 +1611,11 @@ function toggleReviewed(i, advance = false) {
   paintProgress();
   if (advance && on) {
     const nx = nextUnreviewed(i);
-    if (nx >= 0) jumpFile(nx);
+    if (nx >= 0) {
+      // Collapse remounts the reviewed file; wait two frames so "start" on the
+      // next file is measured against the settled layout.
+      requestAnimationFrame(() => requestAnimationFrame(() => jumpFile(nx)));
+    }
   }
 }
 
@@ -1615,14 +1631,28 @@ function cvToggleCollapse(f) {
 
 // ── PR-view navigation
 
+// Central place for "this file is now active". Clears stale line selections so
+// j/k, scroll-spy, and thread jumps never leave a cursor on the previous file.
+function setActiveFile(i) {
+  const next = Keyboard.clampFileIndex(i, state.files.length);
+  const f = state.files[next];
+  if (Keyboard.shouldClearLineSelection(state.cvSel, f?.path)) cvClearSel();
+  state.fileIdx = next;
+  markActiveFile(next);
+  return f;
+}
+
 function jumpFile(i) {
-  state.fileIdx = Math.max(0, Math.min(i, state.files.length - 1));
-  const f = state.files[state.fileIdx];
+  const f = setActiveFile(i);
+  if (!f) return;
   if (state.codeView) {
     // expand collapsed (but not reviewed) targets, then scroll the view
-    if (state.cvCollapsed.has(f.path) && !isReviewed(f)) cvToggleCollapse(f);
-    state.codeView.scrollTo({ type: "item", id: f.path, align: "start" });
-    markActiveFile(state.fileIdx);
+    const expanded = state.cvCollapsed.has(f.path) && !isReviewed(f);
+    if (expanded) cvToggleCollapse(f);
+    const scroll = () => state.codeView?.scrollTo({ type: "item", id: f.path, align: "start" });
+    // Expanding remounts the item; wait a frame so "start" means the file header.
+    if (expanded) requestAnimationFrame(scroll);
+    else scroll();
     return;
   }
   const card = document.getElementById(`f${state.fileIdx}`);
@@ -1631,16 +1661,25 @@ function jumpFile(i) {
   if (fb.hidden && !card.classList.contains("reviewed")) { buildFileBody(card); fb.hidden = false; }
   else if (!fb.hidden) buildFileBody(card);
   card.scrollIntoView({ block: "start" });
-  markActiveFile(state.fileIdx);
 }
 function markActiveFile(i) {
-  document.querySelectorAll(".sfile").forEach((s) => s.classList.toggle("active", +s.dataset.i === i));
+  document.querySelectorAll(".sfile").forEach((s) => {
+    const on = +s.dataset.i === i;
+    s.classList.toggle("active", on);
+    if (on) {
+      s.classList.remove("land");
+      // retrigger the land animation when keyboard/navigation reselects a file
+      void s.offsetWidth;
+      s.classList.add("land");
+    }
+  });
   document.querySelector(`.sfile[data-i="${i}"]`)?.scrollIntoView({ block: "nearest" });
 }
 function jumpThread(dir) {
   if (!state.threadAnchors.length) return;
   state.threadIdx = (state.threadIdx + dir + state.threadAnchors.length) % state.threadAnchors.length;
   const a = state.threadAnchors[state.threadIdx];
+  setActiveFile(a.fileIdx);
   if (state.codeView) {
     const t = a.thread;
     const f = state.files[a.fileIdx];
@@ -1660,8 +1699,6 @@ function jumpThread(dir) {
     a.el?.classList.add("flash");
     setTimeout(() => a.el?.classList.remove("flash"), 1200);
   }
-  state.fileIdx = a.fileIdx;
-  markActiveFile(a.fileIdx);
 }
 
 // ───────────────────────── help + keys ─────────────────────────
@@ -1687,10 +1724,10 @@ function showHelp() {
   if (state.view === "diff") {
     sections = [
       helpSection("Diff navigation", [
-        [`${keycap("j")} / ${keycap("k")}`, "next / previous file"],
-        [`${keycap("↑")} / ${keycap("↓")}`, "move line cursor (to comment on)"],
+        [`${keycap("j")} / ${keycap("k")}`, "next / previous file (lands at top)"],
+        [`${keycap("↑")} / ${keycap("↓")}`, "move line cursor on the active file"],
         [keycap("c"), "comment on selected lines"],
-        [keycap("v"), "toggle reviewed, then advance"],
+        [keycap("v"), "mark reviewed · jump to next unreviewed file"],
         [`${keycap("n")} / ${keycap("p")}`, "next / previous thread"],
         [keycap("x"), "collapse / expand active file"],
         [keycap("t"), "collapse / expand all files"],
@@ -1857,8 +1894,11 @@ async function boot(refresh = false) {
     state.me = me.data;
     state.prs = prs.data;
     const hm = location.hash.match(/^#pr\/(\d+)(\/diff)?/); // read BEFORE renderInbox clears it
+    replayingRoute = true;
     renderInbox();
+    replayingRoute = false;
     if (!refresh && hm) openPr(+hm[1], hm[2] ? "diff" : "overview");
+    booted = true;
     prefetch();
     // worker pool disabled: the bundled worker boots but never answers jobs,
     // which starves every diff render (blank pane). Main-thread highlighting
@@ -1874,5 +1914,20 @@ async function boot(refresh = false) {
     $app.replaceChildren(el("div", "boot", "startup failed — see banner"));
   }
 }
+
+async function replayRoute() {
+  if (!booted || !state.me) return;
+  const match = location.hash.match(/^#pr\/(\d+)(\/diff)?/);
+  replayingRoute = true;
+  try {
+    if (match) await openPr(+match[1], match[2] ? "diff" : "overview");
+    else renderInbox();
+  } finally {
+    replayingRoute = false;
+  }
+}
+window.addEventListener("popstate", replayRoute);
+window.addEventListener("hashchange", replayRoute);
+
 renderHelp();
 boot();

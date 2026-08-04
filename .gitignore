@@ -1,6 +1,7 @@
 node_modules/
 ui/dist/
 data.db
+adoreview.log
 .env
 .env.local
 .env.*.local

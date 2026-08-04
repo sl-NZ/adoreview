@@ -142,3 +142,46 @@ describe("keyboard line selection", () => {
     });
   });
 });
+
+describe("review navigation", () => {
+  const files = [{ path: "one.ts" }, { path: "two.ts" }, { path: "three.ts" }];
+
+  test("finds the next unreviewed file after the current file", () => {
+    expect(keyboard.nextUnreviewedIndex(files, 0, (file: any) => file.path === "two.ts")).toBe(2);
+    expect(keyboard.nextUnreviewedIndex(files, 1, () => true)).toBe(-1);
+  });
+
+  test("does not revisit files before the current file", () => {
+    expect(keyboard.nextUnreviewedIndex(files, 1, (file: any) => file.path === "one.ts")).toBe(2);
+  });
+
+  test("clamps file indices to the file list", () => {
+    expect(keyboard.clampFileIndex(-1, 3)).toBe(0);
+    expect(keyboard.clampFileIndex(99, 3)).toBe(2);
+    expect(keyboard.clampFileIndex(1, 0)).toBe(0);
+  });
+
+  test("clears line selection only when the active file changes", () => {
+    expect(keyboard.shouldClearLineSelection(null, "one.ts")).toBe(false);
+    expect(keyboard.shouldClearLineSelection({ path: "one.ts" }, "one.ts")).toBe(false);
+    expect(keyboard.shouldClearLineSelection({ path: "one.ts" }, "two.ts")).toBe(true);
+  });
+
+  test("models the review loop: mark current, then land on the next open file", () => {
+    const reviewed = new Set<string>();
+    const isReviewed = (file: any) => reviewed.has(file.path);
+    let idx = 0;
+    // mark file 0 reviewed → advance
+    reviewed.add(files[idx].path);
+    idx = keyboard.nextUnreviewedIndex(files, idx, isReviewed);
+    expect(idx).toBe(1);
+    expect(keyboard.shouldClearLineSelection({ path: "one.ts" }, files[idx].path)).toBe(true);
+    // mark file 1 reviewed → advance
+    reviewed.add(files[idx].path);
+    idx = keyboard.nextUnreviewedIndex(files, idx, isReviewed);
+    expect(idx).toBe(2);
+    // mark last reviewed → done
+    reviewed.add(files[idx].path);
+    expect(keyboard.nextUnreviewedIndex(files, idx, isReviewed)).toBe(-1);
+  });
+});
