@@ -11,6 +11,9 @@
  */
 
 import { $ } from "bun";
+import { readdir } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { getSingletonHighlighter, type Highlighter } from "shiki";
 import { createOnigurumaEngine } from "shiki/engine/oniguruma";
 
@@ -20,7 +23,7 @@ import { createOnigurumaEngine } from "shiki/engine/oniguruma";
 // ADO_PAT — the default auth path stores nothing and uses your `az login`.
 export const ORG = process.env.ADO_ORG ?? "";
 export const PROJECT = process.env.ADO_PROJECT ?? "";
-const PROJECTS_ROOT = process.env.ADO_PROJECTS_ROOT || `${process.env.HOME}/Projects`;
+const PROJECTS_ROOT = resolve((process.env.ADO_PROJECTS_ROOT?.trim() || join(homedir(), "Projects")).replace(/^~(?=[/\\]|$)/, homedir()),);
 const ADO_PAT = process.env.ADO_PAT?.trim();
 export const AUTH_MODE = ADO_PAT ? "pat" : "az";
 const ADO_RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798"; // well-known Entra app id for Azure DevOps
@@ -107,11 +110,30 @@ export function me() {
 
 // ─────────────────────── local clone discovery ───────────────────────
 
+async function findRepoDirs(root: string, maxDepth: number): Promise<string[]> {
+  const out: string[] = [];
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    let entries;
+    try {
+      entries = await readdir(dir, { withFileTypes: true });
+    } catch {
+      return; // unreadable, or not a directory
+    }
+    // `.git` is a dir in a normal clone, a file in a worktree/submodule
+    if (entries.some((e) => e.name === ".git")) out.push(dir);
+    if (depth >= maxDepth) return; // keep descending: a nested clone still counts, as it did under `find`
+    await Promise.all(entries
+      .filter((e) => e.isDirectory() && e.name !== "node_modules" && !e.name.startsWith("."))
+      .map((e) => walk(join(dir, e.name), depth + 1)));
+  };
+  await walk(root, 0);
+  return out;
+}
+
 let reposPromise: Promise<Map<string, string>> | null = null;
 export function localRepos(): Promise<Map<string, string>> {
   reposPromise ??= (async () => {
-    const found = (await $`find ${PROJECTS_ROOT} -maxdepth 3 -name .git -not -path "*/node_modules/*"`.quiet().nothrow().text())
-      .trim().split("\n").filter(Boolean).map((g) => g.replace(/\/\.git$/, ""));
+    const found = await findRepoDirs(PROJECTS_ROOT, 2);
     const map = new Map<string, string>();
     await Promise.all(found.map(async (dir) => {
       const url = (await $`git -C ${dir} remote get-url origin`.quiet().nothrow().text()).trim();
